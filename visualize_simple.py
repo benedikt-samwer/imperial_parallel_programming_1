@@ -8,10 +8,10 @@ import os
 
 # --- Configuration -------------------------------------------
 outdir = "out"
-imax, jmax = 1000, 500  # Must match C++ global grid
+imax, jmax = 500, 500  # Must match C++ global grid
 interval_ms = 30
 dpi = 150
-outfile = "media/wave_visualization_periodic_8_2.mp4"
+outfile = "media/wave_visualization_periodic_random.mp4"
 cmap = "viridis"
 # -------------------------------------------------------------
 
@@ -38,7 +38,7 @@ py = num_procs // px
 
 # --- Step 3: Local domain sizes for each rank ---
 def get_block_shape(rank):
-    ix, iy = rank % px, rank // px
+    ix, iy = rank % px, rank // py
     nx = imax // px + (1 if ix < imax % px else 0)
     ny = jmax // py + (1 if iy < jmax % py else 0)
     return nx, ny
