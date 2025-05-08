@@ -72,21 +72,16 @@ int main(int argc, char** argv) {
     int px = rank % Px, py = rank / Px;
 
     // local block size
-    int base_nx = imax_glob / Px, extra_x = imax_glob % Px;
-    int base_ny = jmax_glob / Py, extra_y = jmax_glob % Py;
-    int local_nx = base_nx + (px < extra_x);
-    int local_ny = base_ny + (py < extra_y);
+    int base_nx = imax_glob / Py, extra_x = imax_glob % Py;
+    int base_ny = jmax_glob / Px, extra_y = jmax_glob % Px;
+    int local_nx = base_nx + (py < extra_x);
+    int local_ny = base_ny + (px < extra_y);
 
     // determine neighbour grid-coordinates (modulo for periodic)
     int pxL = (px>0)         ? px-1 : (bc==PERIODIC ? Px-1 : -1);
     int pxR = (px<Px-1)      ? px+1 : (bc==PERIODIC ? 0    : -1);
     int pyD = (py>0)         ? py-1 : (bc==PERIODIC ? Py-1 : -1);
     int pyU = (py<Py-1)      ? py+1 : (bc==PERIODIC ? 0    : -1);
-    MPI_Barrier(MPI_COMM_WORLD);
-    printf("Rank %2d: (px,py)=(%d,%d),  pxL=%2d, pxR=%2d,  pyD=%2d, pyU=%2d\n",
-          rank, px, py, pxL, pxR, pyD, pyU);
-    MPI_Barrier(MPI_COMM_WORLD);
-
 
     // convert to ranks or MPI_PROC_NULL
     auto rank_of = [&](int xx, int yy){
@@ -215,17 +210,37 @@ int main(int argc, char** argv) {
 
     while (t < t_max) {
       int cnt = 0;
-      // stamp your right‐edge column (i=local_nx) with your rank
-      for(int i=1; i<=local_nx; ++i)
-      g[IDX(i,local_ny)] = rank;
-      // stamp your top‐edge row (j=local_ny) with your rank
-      for(int j=1; j<=local_ny; ++j)
-      g[IDX(local_nx,j)] = rank;
-      // similarly stamp left‐edge (i=1) and bottom‐edge (j=1) for phase-2 sends
-      for(int i=1; i<=local_nx; ++i)
-      g[IDX(i,1)] = rank;       // this is the data that left/recv will use
-      for(int j=1; j<=local_ny; ++j)
-      g[IDX(1,j)] = rank;
+      // snapshot the true boundary columns/rows
+      vector<double> save_left(local_nx), save_right(local_nx),
+                    save_down(local_ny), save_up(local_ny);
+      for(int i=1;i<=local_nx;++i) {
+        save_left[i-1]  = g[IDX(i,1)];
+        save_right[i-1] = g[IDX(i,local_ny)];
+      }
+      for(int j=1;j<=local_ny;++j) {
+        save_down[j-1] = g[IDX(1,j)];
+        save_up[j-1]   = g[IDX(local_nx,j)];
+      }
+
+      // overwrite with rank stamps just for the exchange
+      for(int i=1;i<=local_nx;++i) g[IDX(i,1)]          = rank;
+      for(int i=1;i<=local_nx;++i) g[IDX(i,local_ny)]   = rank;
+      for(int j=1;j<=local_ny;++j) g[IDX(1,j)]          = rank;
+      for(int j=1;j<=local_ny;++j) g[IDX(local_nx,j)]   = rank;
+
+      // do nonblocking Irecv/Isend and MPI_Waitall…
+
+      // inspect your ghosts here…
+
+      // restore the real boundary back before your stencil  
+      for(int i=1;i<=local_nx;++i) {
+        g[IDX(i,1)]        = save_left[i-1];
+        g[IDX(i,local_ny)] = save_right[i-1];
+      }
+      for(int j=1;j<=local_ny;++j) {
+        g[IDX(1,j)]        = save_down[j-1];
+        g[IDX(local_nx,j)] = save_up[j-1];
+      }
 
 
 
@@ -288,37 +303,6 @@ int main(int argc, char** argv) {
 
       // 4) wait for all posted comms
       MPI_Waitall(cnt, reqs, stats);
-/*
-      // right ghost (should be nbrR’s rank), if it exists
-      if(nbrR!=MPI_PROC_NULL) {
-        printf("Rank %2d: received right‐ghost stamps:", rank);
-        for(int i=1; i<=local_nx; ++i)
-          printf(" %2.0f", g[IDX(i,local_ny+1)]);
-        printf("\n");
-      }
-      // top ghost (nbrU)
-      if(nbrU!=MPI_PROC_NULL) {
-        printf("Rank %2d: received up‐ghost stamps:", rank);
-        for(int j=1; j<=local_ny; ++j)
-          printf(" %2.0f", g[IDX(local_nx+1,j)]);
-        printf("\n");
-      }
-      // left ghost (nbrL)
-      if(nbrL!=MPI_PROC_NULL) {
-        printf("Rank %2d: received left‐ghost stamps:", rank);
-        for(int i=1; i<=local_nx; ++i)
-          printf(" %2.0f", g[IDX(i,0)]);
-        printf("\n");
-      }
-      // bottom ghost (nbrD)
-      if(nbrD!=MPI_PROC_NULL) {
-        printf("Rank %2d: received down‐ghost stamps:", rank);
-        for(int j=1; j<=local_ny; ++j)
-          printf(" %2.0f", g[IDX(0,j)]);
-        printf("\n");
-      }
-      fflush(stdout);
-*/
       tagnum++;
       if (tagnum>=MPI_TAG_UB) tagnum = 0;
 
@@ -340,38 +324,6 @@ int main(int argc, char** argv) {
       if (nbrU==MPI_PROC_NULL)
         for(int j=1;j<=local_ny;j++)
           g[IDX(local_nx+1,j)] = (bc==DIRICHLET?0.0:g[IDX(local_nx,j)]);
-/*
-      // Sync so prints aren’t jumbled
-      MPI_Barrier(MPI_COMM_WORLD);
-
-      // Print the ghost‐layer values we just set:
-      if (nbrL==MPI_PROC_NULL) {
-        printf("Rank %2d: AFTER BC, left ghosts:", rank);
-        for(int i=1; i<=local_nx; ++i)
-          printf(" %.2f", g[IDX(i,0)]);
-        printf("\n");
-      }
-      if (nbrR==MPI_PROC_NULL) {
-        printf("Rank %2d: AFTER BC, right ghosts:", rank);
-        for(int i=1; i<=local_nx; ++i)
-          printf(" %.2f", g[IDX(i,local_ny+1)]);
-        printf("\n");
-      }
-      if (nbrD==MPI_PROC_NULL) {
-        printf("Rank %2d: AFTER BC, down ghosts:", rank);
-        for(int j=1; j<=local_ny; ++j)
-          printf(" %.2f", g[IDX(0,j)]);
-        printf("\n");
-      }
-      if (nbrU==MPI_PROC_NULL) {
-        printf("Rank %2d: AFTER BC, up ghosts:", rank);
-        for(int j=1; j<=local_ny; ++j)
-          printf(" %.2f", g[IDX(local_nx+1,j)]);
-        printf("\n");
-      }
-
-      MPI_Barrier(MPI_COMM_WORLD);
-*/
 
       // 6) finish boundary‐adjacent update (i==1 or i==nx or j==1 or j==ny)
       for(int i=1;i<=local_nx;i++){
@@ -384,23 +336,6 @@ int main(int argc, char** argv) {
           }
         }
       }
-  
-  /*
-      MPI_Barrier(MPI_COMM_WORLD);
-
-      // Print out the new ng values on the boundary
-      printf("Rank %2d: ng edge values:\n", rank);
-      for(int i=1; i<=local_nx; ++i) {
-        printf(" ng(i,%d)=%.5f", i, ng[IDX(i,1)]);    // bottom edge
-        printf(" ng(i,%d)=%.5f", i, ng[IDX(i,local_ny)]); // top edge
-      }
-      for(int j=1; j<=local_ny; ++j) {
-        printf(" ng(%d,j)=%.5f", j, ng[IDX(1,j)]);     // left edge
-        printf(" ng(%d,j)=%.5f", j, ng[IDX(local_nx,j)]); // right edge
-      }
-      printf("\n");
-      MPI_Barrier(MPI_COMM_WORLD);
-*/
 
       // 7) advance
       t += dt;  ++iter;

@@ -8,7 +8,7 @@ import os
 
 # --- Configuration -------------------------------------------
 outdir = "out"
-imax, jmax = 500, 500  # Must match C++ global grid
+imax, jmax = 300, 300  # Must match C++ global grid
 interval_ms = 30
 dpi = 150
 outfile = "media/wave_visualization_periodic_random.mp4"
@@ -52,7 +52,7 @@ def load_frame(tstep):
 
     for rank, path in file_map[tstep].items():
         # 1) load and transpose so block.shape == (n_y, n_x)
-        block = np.loadtxt(path).T
+        block = np.loadtxt(path)
         n_y, n_x = block.shape
 
         # 2) compute its (ix, iy) in a row-major px×py grid

@@ -234,8 +234,17 @@ def plot_frame(
     plt.show()
 
 
-# plot_frame(    "out",    step_id=100,    P=8,    imax=500,    jmax=500,    Px=2,    Py=3,)
-
+"""
+plot_frame(
+    "out",
+    step_id=100,
+    P=8,
+    imax=600,
+    jmax=600,
+    Px=2,
+    Py=3,
+)
+"""
 
 import numpy as np
 import matplotlib.pyplot as plt
@@ -379,5 +388,10 @@ map_2x4_snake = [
     [0, 1, 2, 3],
     [6, 7, 4, 5],
 ]
+
+map_2x4_snake = [
+    [0, 1, 4],
+    [2, 3, 5],
+]
 # plot_frame("out", step_id=100, imax=500, jmax=500)
-plot_frame("out", step_id=70, imax=500, jmax=500, rank_map=map_2x4_snake)
+plot_frame("out", step_id=70, imax=300, jmax=300, rank_map=map_2x4_snake)
