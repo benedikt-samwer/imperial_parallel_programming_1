@@ -8,10 +8,10 @@ import os
 
 # --- Configuration -------------------------------------------
 outdir = "out"
-imax, jmax = 500, 500  # Must match C++ global grid
+imax, jmax = 1000, 500  # Must match C++ global grid
 interval_ms = 30
 dpi = 150
-outfile = "media/wave_visualization_periodic_8.mp4"
+outfile = "media/wave_visualization_periodic_8_2.mp4"
 cmap = "viridis"
 # -------------------------------------------------------------
 
@@ -45,26 +45,27 @@ def get_block_shape(rank):
 
 
 # --- Step 4: Reconstruct full domain from blocks ---
+# --- Step 4: Reconstruct full domain from blocks ---
 def load_frame(tstep):
-    global_grid = np.zeros((imax, jmax))
-    for py_idx in range(py):
-        for px_idx in range(px):
-            # Compute rank in column-major order
-            rank = px_idx + py_idx * px
+    # Note: data[y, x] shape = (jmax, imax)
+    global_grid = np.zeros((jmax, imax))
 
-            temp_px_idx, temp_py_idx = px_idx, py_idx  # Keep a and d unchanged
+    for rank, path in file_map[tstep].items():
+        # 1) load and transpose so block.shape == (n_y, n_x)
+        block = np.loadtxt(path).T
+        n_y, n_x = block.shape
 
-            path = file_map[tstep][rank]
-            block = np.loadtxt(path).T
-            nx, ny = block.shape
-            # Compute start indices based on adjusted coordinates
-            x_start = sum(
-                imax // px + (1 if x < imax % px else 0) for x in range(temp_px_idx)
-            )
-            y_start = sum(
-                jmax // py + (1 if y < jmax % py else 0) for y in range(temp_py_idx)
-            )
-            global_grid[x_start : x_start + nx, y_start : y_start + ny] = block
+        # 2) compute its (ix, iy) in a row-major px×py grid
+        ix = rank % px
+        iy = rank // px
+
+        # 3) figure out pixel offsets in the global grid
+        x0 = sum(imax // px + (1 if x < imax % px else 0) for x in range(ix))
+        y0 = sum(jmax // py + (1 if y < jmax % py else 0) for y in range(iy))
+
+        # 4) slice exactly matches block’s (n_y, n_x)
+        global_grid[y0 : y0 + n_y, x0 : x0 + n_x] = block
+
     return global_grid
 
 
