@@ -122,11 +122,10 @@
  
      // Preallocate send/recv buffers
      vector<double>
-     sendL(local_nx), recvL(local_nx),
-     sendR(local_nx), recvR(local_nx),
-     sendD(local_ny), recvD(local_ny),
-     sendU(local_ny), recvU(local_ny);
-   
+       sendL(local_nx), recvL(left_h),
+       sendR(local_nx), recvR(right_h),
+       sendD(local_ny), recvD(down_w),
+       sendU(local_ny), recvU(up_w);
  
      // Initial splash
      for(int i=1;i<=local_nx;++i){
@@ -148,8 +147,8 @@
      auto write_step = [&](int step){
        std::ostringstream fn;
        fn<<"out/step_"
-         <<step
-         <<"_rank_"<<rank
+         <<std::setw(4)<<std::setfill('0')<<step
+         <<"_rank_"<<std::setw(5)<<std::setfill('0')<<rank
          <<".dat";
        FILE* f=fopen(fn.str().c_str(),"w");
        for(int i=1;i<=local_nx;++i){
