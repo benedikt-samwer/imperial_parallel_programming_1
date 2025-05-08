@@ -105,29 +105,42 @@ def load_step(step: int, args, local_nx, local_ny, i0, j0) -> np.ndarray:
         if not m:
             continue
         rank = int(m.group(1))
-        # ix, iy = rank % args.px, rank // args.px
-        iy, ix = divmod(rank, args.px)
-        # ────────────────────────────────────────────────
-        # SWAP bottom-left and top-right for a 2×2 run:
-        # if args.px == 2 and args.py == 2:
-        #    if (ix, iy) == (0, 0):
-        #        ix, iy = 1, 1
-        #    elif (ix, iy) == (1, 1):
-        #        ix, iy = 0, 0
-        # ────────────────────────────────────────────────
 
-        arr = np.loadtxt(fpath)  # shape originally (local_nx[ix], local_ny[iy])
-        # arr = arr.T  # now shape (local_ny[iy], local_nx[ix])
+        # load raw
+        raw = np.loadtxt(fpath)
+        shape0 = raw.shape
 
-        expected_shape = (local_ny[iy], local_nx[ix])
-        if arr.shape != expected_shape:
-            raise RuntimeError(
-                f"Shape mismatch in {fpath}: got {arr.shape}, expected {expected_shape}"
-            )
+        # look for a unique (ix,iy) whose local_ny,local_nx matches shape0
+        matches = []
+        for iy in range(args.py):
+            for ix in range(args.px):
+                if shape0 == (local_ny[iy], local_nx[ix]):
+                    matches.append((ix, iy, False))
+                elif shape0 == (local_nx[ix], local_ny[iy]):
+                    matches.append((ix, iy, True))
 
-        # place into field[ y0:y0+ny, x0:x0+nx ]
+        if len(matches) == 1:
+            ix, iy, do_T = matches[0]
+        else:
+            # fallback to simple divmod mapping if it's ambiguous (i.e. all blocks same size)
+            iy, ix = divmod(rank, args.px)
+            if shape0 == (local_ny[iy], local_nx[ix]):
+                do_T = False
+            elif shape0 == (local_nx[ix], local_ny[iy]):
+                do_T = True
+            else:
+                raise RuntimeError(
+                    f"Shape mismatch in {fpath.name}: got {shape0}, "
+                    f"expected one of the block shapes"
+                )
+
+        # transpose if we detected it was written swapped
+        arr = raw.T if do_T else raw
+        ny, nx = arr.shape
+
+        # now safely place it
         y0, x0 = j0[iy], i0[ix]
-        field[y0 : y0 + local_ny[iy], x0 : x0 + local_nx[ix]] = arr
+        field[y0 : y0 + ny, x0 : x0 + nx] = arr
 
     return field
 

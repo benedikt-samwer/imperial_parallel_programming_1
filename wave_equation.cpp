@@ -170,19 +170,31 @@ int main(int argc, char** argv) {
     fflush(stdout);
     MPI_Barrier(MPI_COMM_WORLD);
     
-    // initial "splash"
-    for(int i=1;i<=local_nx;i++){
-      double x = (i0_glob + i-1)*dx;
-      for(int j=1;j<=local_ny;j++){
-        double y = (j0_glob + j-1)*dy;
-        double d = std::hypot(x-3.0, y-3.0);
-        if (d < 1.0) {
-          double h = 5*(std::cos(d*M_PI/1.0)+1);
-          g   [IDX(i,j)] = h;
-          old_g[IDX(i,j)] = h;
+    double x_splash1 = 3.3, y_splash1 = 3.3, r1 = 0.4;
+    double x_splash2 = 7.0, y_splash2 = 6.0, r2 = 0.3;
+    
+    for (int i = 1; i <= local_nx; i++) {
+      double x = (i0_glob + i - 1) * dx;
+      for (int j = 1; j <= local_ny; j++) {
+        double y = (j0_glob + j - 1) * dy;
+    
+        double d1 = std::hypot(x - x_splash1, y - y_splash1);
+        if (d1 < r1) {
+          double h = 5.0 * (std::cos(d1 / r1 * M_PI) + 1.0);
+          g[IDX(i, j)] += h;
+          old_g[IDX(i, j)] += h;
+        }
+    
+        double d2 = std::hypot(x - x_splash2, y - y_splash2);
+        if (d2 < r2) {
+          double h = 7.0 * (std::cos(d2 / r2 * M_PI) + 1.0);  // slightly stronger second
+          g[IDX(i, j)] += h;
+          old_g[IDX(i, j)] += h;
         }
       }
     }
+    
+    
 
     if (rank==0) {
       std::filesystem::create_directories("out");
