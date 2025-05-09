@@ -107,7 +107,7 @@ def load_step(step: int, args, local_nx, local_ny, i0, j0) -> np.ndarray:
         rank = int(m.group(1))
 
         # load raw
-        raw = np.loadtxt(fpath)
+        raw = np.loadtxt(fpath).T
         shape0 = raw.shape
 
         # look for a unique (ix,iy) whose local_ny,local_nx matches shape0

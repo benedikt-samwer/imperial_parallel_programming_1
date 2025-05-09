@@ -189,7 +189,7 @@ int main(int argc, char** argv) {
     int i0_glob = px*base_nx + std::min(px, extra_x);
     int j0_glob = py*base_ny + std::min(py, extra_y);
 
-    const double x_max=10.0, y_max=5.0;
+    const double x_max=10.0, y_max=8.0;
     double dx   = x_max/(imax_glob-1),
            dy   = y_max/(jmax_glob-1),
            c    = 1.0,
