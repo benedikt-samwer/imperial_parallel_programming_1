@@ -78,10 +78,19 @@ int main(int argc, char** argv) {
     int local_ny = base_ny + (px < extra_y);
 
     // determine neighbour grid-coordinates (modulo for periodic)
-    int pxL = (px>0)         ? px-1 : (bc==PERIODIC ? Px-1 : -1);
-    int pxR = (px<Px-1)      ? px+1 : (bc==PERIODIC ? 0    : -1);
-    int pyD = (py>0)         ? py-1 : (bc==PERIODIC ? Py-1 : -1);
-    int pyU = (py<Py-1)      ? py+1 : (bc==PERIODIC ? 0    : -1);
+    int pxL = (px > 0)        ? px - 1 : (bc == PERIODIC ? Px - 1 : -1);
+    int pxR = (px < Px - 1)   ? px + 1 : (bc == PERIODIC ? 0     : -1);
+    int pyD = (py > 0)        ? py - 1 : (bc == PERIODIC ? Py - 1 : -1);
+    int pyU = (py < Py - 1)   ? py + 1 : (bc == PERIODIC ? 0      : -1);
+
+    // 🛠 Debug print to verify neighbor detection
+    printf("Rank %2d (px=%d, py=%d):\n"
+          "   pxL=%2d  pxR=%2d  pyD=%2d  pyU=%2d  (bc=%s)\n",
+          rank, px, py,
+          //pxL, pxR, pyD, pyU,
+          (bc == DIRICHLET ? "DIRICHLET" :
+            bc == NEUMANN   ? "NEUMANN"   : "PERIODIC"));
+
 
     // convert to ranks or MPI_PROC_NULL
     auto rank_of = [&](int xx, int yy){
@@ -120,6 +129,7 @@ int main(int argc, char** argv) {
     int nbrR_nx = (pxR>=0) ? height_for_ix(imax_glob, Px, pxR) : 0;
     int nbrD_ny = (pyD>=0) ? width_for_iy (jmax_glob,Py, pyD) : 0;
     int nbrU_ny = (pyU>=0) ? width_for_iy (jmax_glob,Py, pyU) : 0;
+
     MPI_Barrier(MPI_COMM_WORLD);  // sync for ordered printing
     printf("Rank %2d (px=%d,py=%d):\n"
            "   nbrL=%2d (nx=%3d),  nbrR=%2d (nx=%3d)\n"
@@ -132,21 +142,49 @@ int main(int argc, char** argv) {
     fflush(stdout);
     MPI_Barrier(MPI_COMM_WORLD);
     
-    // --- build MPI derived‐types --------------------------------------------
-    MPI_Datatype TYPE_COL, TYPE_ROW;
+   
 
-    // your interior column is local_nx × 1 with stride local_ny+2
-    MPI_Type_vector(local_nx, 1, local_ny+2, MPI_DOUBLE, &TYPE_COL);
-    MPI_Type_commit(&TYPE_COL);
-    // your interior row is 1 × local_ny, contiguous
-    MPI_Type_contiguous(local_ny, MPI_DOUBLE, &TYPE_ROW);
-    MPI_Type_commit(&TYPE_ROW);
 
     // --- allocate fields ----------------------------------------------------
     vector<double> old_g((local_nx+2)*(local_ny+2), 0.0),
                    g    ((local_nx+2)*(local_ny+2), 0.0),
                    ng   ((local_nx+2)*(local_ny+2), 0.0);
 
+
+
+ // --- build MPI derived‐types --------------------------------------------
+    // Define TYPE_COL as struct
+    MPI_Datatype TYPE_COL, TYPE_ROW;
+
+    // Create a temporary array to calculate displacements
+    MPI_Aint base_address, address;
+    MPI_Get_address(&g[IDX(1,1)], &base_address);  // base_address of the first element of the column
+
+    vector<MPI_Aint> displacements_col(local_nx);
+    vector<int> block_lengths_col(local_nx, 1);  // each block length is 1
+    vector<MPI_Datatype> types_col(local_nx, MPI_DOUBLE);
+
+    // calculate displacements for each element in the column
+    for (int i = 0; i < local_nx; i++) {
+        MPI_Get_address(&g[IDX(1 + i, 1)], &address);
+        displacements_col[i] = address - base_address;
+    }
+
+    // create the column type
+    MPI_Type_create_struct(local_nx, block_lengths_col.data(), displacements_col.data(), types_col.data(), &TYPE_COL);
+    MPI_Type_commit(&TYPE_COL);
+
+    // Define TYPE_ROW as struct
+    MPI_Get_address(&g[IDX(1,1)], &base_address);  // base_address of the first element of the row
+
+    // Since row is contiguous, we have a single block
+    MPI_Aint displacement_row[1] = {0};
+    int block_length_row[1] = {local_ny};
+    MPI_Datatype type_row[1] = {MPI_DOUBLE};
+
+    // create the row type
+    MPI_Type_create_struct(1, block_length_row, displacement_row, type_row, &TYPE_ROW);
+    MPI_Type_commit(&TYPE_ROW);
     // global offsets for initial condition
     int i0_glob = px*base_nx + std::min(px, extra_x);
     int j0_glob = py*base_ny + std::min(py, extra_y);
@@ -170,134 +208,122 @@ int main(int argc, char** argv) {
     fflush(stdout);
     MPI_Barrier(MPI_COMM_WORLD);
     
-    double x_splash1 = 3.3, y_splash1 = 3.3, r1 = 0.4;
-    double x_splash2 = 7.0, y_splash2 = 6.0, r2 = 0.3;
-    
-    for (int i = 1; i <= local_nx; i++) {
-      double x = (i0_glob + i - 1) * dx;
-      for (int j = 1; j <= local_ny; j++) {
-        double y = (j0_glob + j - 1) * dy;
-    
-        double d1 = std::hypot(x - x_splash1, y - y_splash1);
-        if (d1 < r1) {
-          double h = 5.0 * (std::cos(d1 / r1 * M_PI) + 1.0);
-          g[IDX(i, j)] += h;
-          old_g[IDX(i, j)] += h;
-        }
-    
-        double d2 = std::hypot(x - x_splash2, y - y_splash2);
-        if (d2 < r2) {
-          double h = 7.0 * (std::cos(d2 / r2 * M_PI) + 1.0);  // slightly stronger second
-          g[IDX(i, j)] += h;
-          old_g[IDX(i, j)] += h;
-        }
-      }
-    }
-    
-    
+    // --- before time loop, after computing dx, dy, i0_glob, j0_glob, etc. ---
 
-    if (rank==0) {
-      std::filesystem::create_directories("out");
-      // write step 0
-      std::ostringstream fn;
-      fn<<"out/step_"<<std::setw(4)<<std::setfill('0')<<out_id
-        <<"_rank_"<<std::setw(5)<<std::setfill('0')<<rank<<".dat";
-      FILE* f = fopen(fn.str().c_str(),"w");
-      for(int i=1;i<=local_nx;i++){
-        for(int j=1;j<=local_ny;j++)
-          fprintf(f,"%.8g\t", g[IDX(i,j)]);
-        fprintf(f,"\n");
+    // choose one center (in global coords) and width:
+    double x0 = 2, y0 = 2;
+    double sigma = 0.3;      // controls how wide the bump is
+    double amplitude = 5.0;  // peak height
+    // zero out everything first
+    std::fill(g.begin(),   g.end(),   0.0);
+    std::fill(old_g.begin(), old_g.end(), 0.0);
+
+    // now fill in the Gaussian bump on the interior only
+    for(int i = 1; i <= local_nx; ++i) {
+      double x = (i0_glob + (i-1)) * dx;
+      for(int j = 1; j <= local_ny; ++j) {
+        double y = (j0_glob + (j-1)) * dy;
+        double r2 = (x - x0)*(x - x0) + (y - y0)*(y - y0);
+        double h  = amplitude * std::exp( -r2 / (2.0*sigma*sigma) );
+        if (h > 1e-3) {
+          // print only the “non-negligible” points
+          //printf("Rank %2d: local (i,j)=(%2d,%2d)  global (x,y)=(%.3f,%.3f)  h=%.3f\n",
+          //      rank, i, j, x, y, h);
+        }
+        g  [IDX(i,j)] = h;
+        old_g[IDX(i,j)] = h;
       }
-      fclose(f);
-      next_out = dt_out;
-      std::cout<<"Px×Py="<<Px<<"×"<<Py
-               <<", local="<<local_nx<<"×"<<local_ny<<"\n";
     }
+    fflush(stdout);
+    MPI_Barrier(MPI_COMM_WORLD);
+
+
+    // --- output initial condition ------------------------------------------  
+    std::filesystem::create_directories("out");
+    // write step 0
+    std::ostringstream fn;
+    fn<<"out/step_"<<std::setw(4)<<std::setfill('0')<<out_id
+      <<"_rank_"<<std::setw(5)<<std::setfill('0')<<rank<<".dat";
+    FILE* f = fopen(fn.str().c_str(),"w");
+    for(int i=1;i<=local_nx;i++){
+      for(int j=1;j<=local_ny;j++)
+        fprintf(f,"%.8g\t", g[IDX(i,j)]);
+      fprintf(f,"\n");
+    }
+    fclose(f);
+    next_out = dt_out;
+    std::cout<<"Px×Py="<<Px<<"×"<<Py
+              <<", local="<<local_nx<<"×"<<local_ny<<"\n";
+  
     MPI_Barrier(MPI_COMM_WORLD);
 
     // --- time‐stepping loop -------------------------------------------------
     MPI_Request reqs[8];
     MPI_Status  stats[8];
-    int tagnum = 0;
+    int tag_base = 100;   // pick any number < MPI_TAG_UB
 
     while (t < t_max) {
       int cnt = 0;
-      // snapshot the true boundary columns/rows
-      vector<double> save_left(local_nx), save_right(local_nx),
-                    save_down(local_ny), save_up(local_ny);
-      for(int i=1;i<=local_nx;++i) {
-        save_left[i-1]  = g[IDX(i,1)];
-        save_right[i-1] = g[IDX(i,local_ny)];
-      }
-      for(int j=1;j<=local_ny;++j) {
-        save_down[j-1] = g[IDX(1,j)];
-        save_up[j-1]   = g[IDX(local_nx,j)];
-      }
 
-      // overwrite with rank stamps just for the exchange
-      for(int i=1;i<=local_nx;++i) g[IDX(i,1)]          = rank;
-      for(int i=1;i<=local_nx;++i) g[IDX(i,local_ny)]   = rank;
-      for(int j=1;j<=local_ny;++j) g[IDX(1,j)]          = rank;
-      for(int j=1;j<=local_ny;++j) g[IDX(local_nx,j)]   = rank;
+      // horizontal exchange: LEFT ↔ RIGHT
+      int tagL = tag_base + 0;
+      int tagR = tag_base + 1;
 
-      // do nonblocking Irecv/Isend and MPI_Waitall…
-
-      // inspect your ghosts here…
-
-      // restore the real boundary back before your stencil  
-      for(int i=1;i<=local_nx;++i) {
-        g[IDX(i,1)]        = save_left[i-1];
-        g[IDX(i,local_ny)] = save_right[i-1];
-      }
-      for(int j=1;j<=local_ny;++j) {
-        g[IDX(1,j)]        = save_down[j-1];
-        g[IDX(local_nx,j)] = save_up[j-1];
+      // 1a) Send to LEFT
+      if (nbrL != MPI_PROC_NULL) {
+        MPI_Isend(&g[IDX(1,1)], 1, TYPE_COL, nbrL, tagL,
+                  MPI_COMM_WORLD, &reqs[cnt++]);
       }
 
+      // 1b) Recv from RIGHT
+      if (nbrR != MPI_PROC_NULL) {
+        MPI_Irecv(&g[IDX(1,local_ny+1)], 1, TYPE_COL, nbrR, tagL,
+                  MPI_COMM_WORLD, &reqs[cnt++]);
+      }
+
+      // 1c) Send to RIGHT
+      if (nbrR != MPI_PROC_NULL) {
+        MPI_Isend(&g[IDX(1,local_ny)], 1, TYPE_COL, nbrR, tagR,
+                  MPI_COMM_WORLD, &reqs[cnt++]);
+      }
+
+      // 1d) Recv from LEFT
+      if (nbrL != MPI_PROC_NULL) {
+        MPI_Irecv(&g[IDX(1,0)], 1, TYPE_COL, nbrL, tagR,
+                  MPI_COMM_WORLD, &reqs[cnt++]);
+      }
+
+      // vertical exchange: DOWN ↔ UP
+      int tagD = tag_base + 2;
+      int tagU = tag_base + 3;
+
+      // 2a) Send to DOWN
+      if (nbrD != MPI_PROC_NULL) {
+        MPI_Isend(&g[IDX(1,1)], 1, TYPE_ROW, nbrD, tagD,
+                  MPI_COMM_WORLD, &reqs[cnt++]);
+      }
+
+      // 2b) Recv from UP
+      if (nbrU != MPI_PROC_NULL) {
+        MPI_Irecv(&g[IDX(local_nx+1,1)], 1, TYPE_ROW, nbrU, tagD,
+                  MPI_COMM_WORLD, &reqs[cnt++]);
+      }
+
+      // 2c) Send to UP
+      if (nbrU != MPI_PROC_NULL) {
+        MPI_Isend(&g[IDX(local_nx,1)], 1, TYPE_ROW, nbrU, tagU,
+                  MPI_COMM_WORLD, &reqs[cnt++]);
+      }
+
+      // 2d) Recv from DOWN
+      if (nbrD != MPI_PROC_NULL) {
+        MPI_Irecv(&g[IDX(0,1)], 1, TYPE_ROW, nbrD, tagU,
+                  MPI_COMM_WORLD, &reqs[cnt++]);
+      }
 
 
 
-      // 1) post four Irecv in original two‐phase tag order
-      //    phase 1: right (tag 0) & up   (tag 2)
-      if (nbrR!=MPI_PROC_NULL){
-        MPI_Irecv(&g[IDX(1,local_ny+1)], 1, TYPE_COL, nbrR, tagnum,
-                  MPI_COMM_WORLD, &reqs[cnt++]); 
-        MPI_Isend(&g[IDX(1,local_ny)], 1, TYPE_COL, nbrR, tagnum,
-                  MPI_COMM_WORLD, &reqs[cnt++]);}
-      if (nbrU!=MPI_PROC_NULL){
-        MPI_Irecv(&g[IDX(local_nx+1,1)], 1, TYPE_ROW, nbrU, tagnum,
-                  MPI_COMM_WORLD, &reqs[cnt++]);
-        MPI_Isend(&g[IDX(local_nx,1)], 1, TYPE_ROW, nbrU, tagnum,
-                  MPI_COMM_WORLD, &reqs[cnt++]);}
-      //    phase 2: left  (tag 1) & down (tag 3)
-      if (nbrL!=MPI_PROC_NULL){
-        MPI_Irecv(&g[IDX(1,0)],        1, TYPE_COL, nbrL, tagnum,
-                  MPI_COMM_WORLD, &reqs[cnt++]);
-        MPI_Isend(&g[IDX(1,1)],        1, TYPE_COL, nbrL, tagnum,
-                  MPI_COMM_WORLD, &reqs[cnt++]);}
-      if (nbrD!=MPI_PROC_NULL){
-        MPI_Irecv(&g[IDX(0,1)],        1, TYPE_ROW, nbrD, tagnum,
-                  MPI_COMM_WORLD, &reqs[cnt++]);
-        MPI_Isend(&g[IDX(1,1)],        1, TYPE_ROW, nbrD, tagnum,
-                  MPI_COMM_WORLD, &reqs[cnt++]);}
-/*
-      // 2) post the matching four Isend
-      //    phase 1: right (tag 0) & up   (tag 2)
-      if (nbrR!=MPI_PROC_NULL)
-        MPI_Isend(&g[IDX(1,local_ny)], 1, COL_SEND,    nbrR, 0,
-                  MPI_COMM_WORLD, &reqs[cnt++]);
-      if (nbrU!=MPI_PROC_NULL)
-        MPI_Isend(&g[IDX(local_nx,1)], 1, ROW_SEND,    nbrU, 2,
-                  MPI_COMM_WORLD, &reqs[cnt++]);
 
-      //    phase 2: left  (tag 1) & down (tag 3)
-      if (nbrL!=MPI_PROC_NULL)
-        MPI_Isend(&g[IDX(1,1)],        1, COL_SEND,    nbrL, 1,
-                  MPI_COMM_WORLD, &reqs[cnt++]);
-      if (nbrD!=MPI_PROC_NULL)
-        MPI_Isend(&g[IDX(1,1)],        1, ROW_SEND,    nbrD, 3,
-                  MPI_COMM_WORLD, &reqs[cnt++]);
-*/
       // 3) compute the interior stencil (i=2..nx-1, j=2..ny-1)
       double c2dt2 = (c*dt)*(c*dt),
              idx2  = 1.0/(dx*dx),
@@ -310,13 +336,11 @@ int main(int argc, char** argv) {
           ng[IDX(i,j)] = c2dt2 * lap + 2*cen - old_g[IDX(i,j)];
         }
 
-      //MPI_Barrier(MPI_COMM_WORLD);
-      //  std::cout<<rank <<": got here 1: "<< cnt <<std::endl;
 
-      // 4) wait for all posted comms
       MPI_Waitall(cnt, reqs, stats);
-      tagnum++;
-      if (tagnum>=MPI_TAG_UB) tagnum = 0;
+      tag_base += 4;
+      if (tag_base + 4 >= MPI_TAG_UB) tag_base = 100;
+
 
 
       //MPI_Barrier(MPI_COMM_WORLD);
