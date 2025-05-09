@@ -1,123 +1,255 @@
-# Documentation: Parallel 2D Wave Equation Solver with MPI
+# Parallel Wave Equation Solver with MPI
 
-This document outlines my solution to the MPI programming assignment for solving the 2D wave equation, a fundamental partial differential equation modeling wave propagation in physical systems like sound, seismic activity, or water ripples. The core implementation is a C++ program (`wave_equation.cpp`) using MPI for parallelization, complemented by a Python visualization script (`visualize.py`) and a PBS script (`run_wave_timing.pbs`) for cluster execution. The focus is on my design decisions for parallelization, emphasizing scalability and efficiency, as well as the problem context and the benefits of parallel computing.
+This repository contains a parallel C++ solver for the 2D wave equation using MPI, a Python visualization script, and an example PBS script for HPC job submission. Below you will find instructions for building, running, and visualizing the simulation, as well as detailed information on code structure and design.
+
+---
 
 ## Table of Contents
-1. [Problem Overview and Parallelization Benefits](#problem-overview-and-parallelization-benefits)
-2. [Wave Equation Solver (C++ with MPI)](#wave-equation-solver-c-with-mpi)
-   - [Domain Decomposition](#domain-decomposition)
-   - [Non-blocking Point-to-Point Communications](#non-blocking-point-to-point-communications)
-   - [Custom MPI Data Types](#custom-mpi-data-types)
-   - [Boundary Conditions](#boundary-conditions)
-   - [Initial Conditions](#initial-conditions)
-   - [Time-Stepping Loop](#time-stepping-loop)
-3. [Visualization Script (Python)](#visualization-script-python)
-4. [PBS Script](#pbs-script)
-5. [Conclusion](#conclusion)
 
-## Problem Overview and Parallelization Benefits
+1. [Overview](#overview)
+2. [Prerequisites](#prerequisites)
+3. [Building the Solver](#building-the-solver)
+4. [Running the Solver](#running-the-solver)
 
-This project addresses the simulation of wave propagation in two dimensions by solving the wave equation:
-$$
-\frac{\partial^2 u}{\partial t^2} = c^2 \nabla^2 u
-$$
-where $ u $ is the wave displacement and $ c $ is the wave speed. This equation governs phenomena such as vibrations in a drum skin, ripples in water, or seismic waves in the earth. The solver uses an explicit finite difference method, discretizing the equation as:
-$$
-u_{i,j}^{n+1} = c^2 \Delta t^2 \left( \frac{u_{i+1,j}^n - 2u_{i,j}^n + u_{i-1,j}^n}{\Delta x^2} + \frac{u_{i,j+1}^n - 2u_{i,j}^n + u_{i,j-1}^n}{\Delta y^2} \right) + 2u_{i,j}^n - u_{i,j}^{n-1}
-$$
-This scheme updates each grid point based on its neighbors across time steps, approximating wave behavior on a 2D grid.
+   * [Command-Line Arguments](#command-line-arguments)
+   * [Examples](#examples)
+5. [Output Files](#output-files)
+6. [Visualization](#visualization)
 
-### The Challenge
-Simulating wave propagation over large grids or long durations is computationally intensive. For a grid of size $ imax \times jmax $, each time step involves updating every point, yielding a complexity of $ O(imax \cdot jmax \cdot t_{max} / \Delta t) $. High-resolution grids (small $ \Delta x $, $ \Delta y $) or extended simulations (large $ t_{max} $) make sequential computation prohibitively slow, especially for real-time or large-scale scientific applications.
+   * [Usage](#usage)
+   * [Example](#example)
+7. [PBS Script](#pbs-script)
 
-### Why Parallelize?
-Parallelization addresses these challenges by distributing the workload across multiple processors, leveraging MPI for efficient coordination:
-- **Workload Distribution**: The grid is divided into subdomains via domain decomposition, with each processor handling a portion. This reduces the per-processor workload to approximately $ O((imax \cdot jmax / P) \cdot t_{max} / \Delta t) $, where $ P $ is the number of processors.
-- **Speedup**: Concurrent processing of subdomains significantly reduces simulation time, enabling rapid analysis of complex wave phenomena.
-- **Scalability**: By adding more processors, the solver can handle larger grids or finer resolutions, supporting applications like geophysical modeling or acoustic simulations.
-- **Efficient Communication**: Non-blocking MPI operations (e.g., `MPI_Isend`, `MPI_Irecv`) overlap computation with data exchange, minimizing processor idle time and enhancing performance.
+   * [Usage](#pbs-script-usage)
+8. [Code Structure](#code-structure)
 
-Parallelization transforms the wave equation solver into a high-performance tool, making it feasible to tackle computationally demanding simulations on modern HPC clusters.
+   * [Domain Decomposition](#domain-decomposition)
+   * [Non-blocking Communications](#non-blocking-communications)
+   * [Custom MPI Datatypes](#custom-mpi-data-types)
+   * [Boundary and Initial Conditions](#boundary-and-initial-conditions)
+   * [Time-Stepping Loop](#time-stepping-loop)
+9. [Extensions and Tips](#extensions-and-tips)
+10. [License and Acknowledgments](#license-and-acknowledgments)
 
-## Wave Equation Solver (C++ with MPI)
+---
 
-The core of the solution is `wave_equation.cpp`, which implements a parallel solver using an explicit finite difference method and MPI. Below are the key components and my design decisions for parallelization.
+## Overview
 
-### Domain Decomposition
+This solver implements an explicit finite-difference scheme for the 2D wave equation:
 
-To distribute the computational load, I decomposed the global grid into a 2D processor grid, optimizing for minimal communication overhead and balanced workloads.
+$\frac{\partial^2 u}{\partial t^2} = c^2 \nabla^2 u,$
 
-- **Processor Grid Selection**: The `choose_proc_grid` function determines the processor grid dimensions (Px, Py) such that Px * Py equals the total number of processors (P), with Px close to $ \sqrt{P} $. This creates nearly square subdomains, reducing the perimeter-to-area ratio and thus communication costs, as opposed to inefficient strip-based decompositions.
-- **Subdomain Size Calculation**: Functions `height_for_ix` and `width_for_iy` compute local subdomain sizes, distributing global dimensions (imax_glob, jmax_glob) across processors and handling remainders to ensure complete grid coverage. This manual decomposition avoids MPI utilities like `MPI_Dims_create`, as required by the assignment.
+parallelized across a 2D MPI process grid. Each rank handles a subdomain, exchanges halo layers with its neighbors using non-blocking point-to-point communications and custom MPI datatypes, and writes local outputs for post-processing.
 
-This design ensures scalability and flexibility for arbitrary grid sizes, aligning with the assignment’s emphasis on custom decomposition.
+## Prerequisites
 
-### Non-blocking Point-to-Point Communications
+* A C++17 compiler supporting MPI (e.g., `mpic++` from Open MPI or MPICH)
+* MPI library installed and configured (`mpirun` or `mpiexec` available)
+* Python 3.6+ with `numpy` and `matplotlib` for visualization
 
-I employed non-blocking communications to overlap computation with data exchange, enhancing parallel efficiency.
+## Building the Solver
 
-- **Halo Exchange**: Each processor exchanges halo regions (boundary data) with its left, right, up, and down neighbors using `MPI_Isend` and `MPI_Irecv`. This involves sending interior boundary rows/columns and receiving ghost layers, enabling stencil computations across subdomain boundaries.
-- **Tag Management**: Unique tags (`tagL`, `tagR`, etc.) distinguish messages, with a `tag_base` incremented per iteration to prevent conflicts, ensuring robust communication across time steps.
-- **Request Handling**: `MPI_Waitall` synchronizes non-blocking operations, guaranteeing data availability before boundary-adjacent computations.
+Compile the C++ source with optimization and MPI support:
 
-This peer-to-peer approach, without a master process, minimizes latency by computing interior points during halo exchanges, a critical optimization for large-scale simulations.
+```bash
+mpic++ -O3 -std=c++17 Parallel_Wave_MPI_Nonblocking_Corrected.cpp -o waveMPI
+```
 
-### Custom MPI Data Types
+> You can change the output name (`waveMPI`) as desired.
 
-To efficiently transfer non-contiguous halo data, I created custom MPI data types using `MPI_Type_create_struct`, as mandated by the assignment.
+## Running the Solver
 
-- **Column Type (`TYPE_COL`)**: For left/right exchanges, I defined a struct type for grid columns, calculating displacements dynamically to handle non-contiguous memory layouts.
-- **Row Type (`TYPE_ROW`)**: For up/down exchanges, I used a struct type, despite rows being contiguous, to demonstrate the required use of `MPI_Type_create_struct` over simpler options like `MPI_Type_contiguous`.
+### Command-Line Arguments
 
-This approach ensures precise and efficient data transfers, fulfilling the assignment’s requirement for generic MPI datatype creation.
+```text
+Usage: mpirun -np <P> ./waveMPI [options] [imax jmax t_max dt_out]
 
-### Boundary Conditions
+Options:
+  -d          Dirichlet (fixed u = 0) boundaries  [default]
+  -n          Neumann (zero-gradient) boundaries
+  -p          Periodic boundaries
 
-I implemented three boundary condition options, selectable via command-line arguments, to support diverse physical scenarios:
+Positional Arguments:
+  imax        global grid size in x (columns)      [default 500]
+  jmax        global grid size in y (rows)         [default 500]
+  t_max       simulation end time                  [default 30.0]
+  dt_out      output interval in seconds           [default 0.04]
+```
 
-- **Dirichlet**: Sets boundary values to zero, mimicking a fixed edge (e.g., a drum skin), causing wave inversion upon reflection.
-- **Neumann**: Sets boundary values equal to adjacent interior points, enforcing a zero-gradient condition (e.g., water waves against a wall), preserving wave orientation.
-- **Periodic**: Wraps the domain, connecting opposite edges via adjusted neighbor ranks (e.g., leftmost processor communicates with rightmost). This handles cases where periodic boundaries fall within the same process.
+* `-d`, `-n`, or `-p` to select boundary conditions
+* If omitted, defaults are `500×500` grid, `t_max=30.0`, `dt_out=0.04`.
 
-This flexibility enables testing of varied wave behaviors, with periodic conditions requiring careful rank mapping for correct communication.
+### Examples
 
-### Initial Conditions
+1. **Basic run (4 ranks, Dirichlet):**
 
-I initialized the grid with a Gaussian bump to generate observable wave propagation.
+   ```bash
+   mpirun -np 4 ./waveMPI
+   ```
+2. **Neumann boundaries on a 800×600 grid:**
 
-- **Gaussian Disturbance**: A single Gaussian bump, centered at (x0, y0) with configurable amplitude and width (sigma), is computed by each processor based on global coordinates (i0_glob, j0_glob).
-- **Zero Velocity**: Initial velocity is set to zero by copying the current grid (`g`) to the previous timestep grid (`old_g`).
+   ```bash
+   mpirun -np 6 ./waveMPI -n 800 600
+   ```
+3. **Periodic boundaries, custom time settings:**
 
-This smooth, radially symmetric disturbance is ideal for visualizing wave interactions and propagation patterns.
+   ```bash
+   mpirun -np 9 ./waveMPI -p 1024 1024 50.0 0.1
+   ```
 
-### Time-Stepping Loop
+## Output Files
 
-The solver employs an explicit finite difference scheme, optimized for performance and memory efficiency.
+Each rank writes its local subdomain snapshots into `out/step_XXXX_rank_YYYYY.dat`. These contain tab-separated displacement values at each grid point (interior only). File naming:
 
-- **Three-Level Scheme**: Three grids (`old_g`, `g`, `ng`) store the previous, current, and next timesteps. Post-update, `std::vector::swap` exchanges pointers, avoiding costly data copies.
-- **Stability**: The timestep `dt` is set to $ 0.1 \cdot \min(\Delta x, \Delta y) / c $, ensuring stability per the Courant-Friedrichs-Lewy condition.
-- **Output**: Each processor writes its subdomain to files (e.g., `step_XXXX_rank_YYYYY.dat`) at intervals defined by `dt_out`, reducing I/O bottlenecks through distributed output.
+```
+out/step_<time-index>_rank_<rank-id>.dat
+```
 
-The loop seamlessly integrates communication and computation, deferring boundary-adjacent updates until halo data is received, maximizing parallel efficiency.
+* `time-index`: zero-padded output step number
+* `rank-id`: zero-padded MPI rank
 
-## Visualization Script (Python)
+## Visualization
 
-The Python script (`visualize.py`) reconstructs the global field from per-rank output files and generates an animation.
+A Python script assembles per-rank outputs into full-field frames and generates an animation.
 
-- **Reconstruction**: It mirrors the C++ code’s subdomain layout logic, loading data and assembling the full grid.
-- **Animation**: Using `matplotlib.animation.FuncAnimation`, it produces a video (e.g., `wave.mp4`) visualizing wave propagation over time.
+### Usage
 
-This script is crucial for validating the simulation and presenting results visually, enhancing the solver’s utility.
+```bash
+python3 visualize.py \
+  --outdir out \
+  --imax IMAX --jmax JMAX \
+  --px PX --py PY \
+  [--interval MS] [--dpi DPI] [--outfile FILE] [--cmap CMAP]
+```
+
+* `--outdir`: folder with `step_XXXX_rank_*.dat`
+* `--imax`, `--jmax`: global grid sizes used in the solver
+* `--px`, `--py`: processor grid dimensions (ranks per row/column)
+* Optional:
+
+  * `--interval`: ms between frames (default 40)
+  * `--dpi`: resolution of saved movie (default 144)
+  * `--outfile`: output filename (`.mp4` or `.gif`, default `wave.mp4`)
+  * `--cmap`: matplotlib colormap (default `viridis`)
+
+### Example
+
+```bash
+python3 animate_wave.py \
+  --outdir out \
+  --imax 500 --jmax 500 \
+  --px 2 --py 2 \
+  --outfile simulation.mp4
+```
 
 ## PBS Script
 
-The PBS script (`run_wave_timing.pbs`) facilitates job submission on HPC clusters.
+An example `run_wave_timing.pbs` submits batch jobs varying process counts for performance benchmarks.
 
-- **Resource Allocation**: It requests nodes, up to 128 processors, memory, and walltime, then compiles and executes the MPI program.
-- **Benchmarking**: It iterates over processor counts (1 to 128), logging performance metrics to assess scalability.
+### PBS Script Usage
 
-Though secondary, it ensures efficient execution and performance evaluation on cluster resources.
+1. Edit resource requests (nodes, processors per node, walltime).
+2. Submit with:
 
-## Conclusion
+   ```bash
+   qsub run_wave_timing.pbs
+   ```
+3. Logs of runtime and write times appear in the job’s output files.
 
-This solution effectively parallelizes the 2D wave equation solver using MPI, with design decisions like 2D domain decomposition, non-blocking communications, and custom data types optimizing scalability and performance. The visualization script and PBS script support result analysis and cluster deployment, respectively. By addressing the computational challenges of wave simulation through parallelization, the solver enables efficient modeling of complex wave phenomena. For detailed implementation details, refer to the source code and comments in the GitHub repository.
+## Code Structure
+
+This section dives into the core implementation details of the MPI-based solver, highlighting how each component is realized in `wave_equation.cpp`.
+
+### Domain Decomposition
+
+* **Processor Grid Selection (`choose_proc_grid`)**
+  We compute `Px = ⌊√P⌋` and decrement until `P % Px == 0`, then set `Py = P / Px`. This heuristic yields nearly square subdomains, minimizing the communication‐to‐computation ratio and reducing boundary overhead.
+
+* **Local Block Sizes (`height_for_ix`, `width_for_iy`)**
+  For each processor index `ix` (0 to `Px−1`), `height_for_ix(imax_glob, Px, ix)` returns `base = ⌊imax_glob/Px⌋` plus one if `ix < (imax_glob mod Px)`. Likewise, `width_for_iy(jmax_glob, Py, iy)` handles the Y dimension. Any remainder is spread across the first few ranks to guarantee all grid points are covered evenly.
+
+* **Global Offsets (`i0_glob`, `j0_glob`)**
+  Each rank accumulates the sizes of lower‐indexed blocks to compute its starting global coordinates. These offsets are used for initializing the Gaussian disturbance and for mapping interior indices to global positions.
+
+### Non‑blocking Communications
+
+* **Halo Exchanges**
+  We exchange one‐cell halos in the four cardinal directions (LEFT, RIGHT, DOWN, UP) using non‐blocking sends and receives:
+
+  1. **Send interior boundary** via `MPI_Isend`.
+  2. **Post matching `MPI_Irecv`** for the incoming ghost layer.
+  3. **Overlap**: compute interior stencil points (`i=2..nx−1, j=2..ny−1`) while messages are in flight.
+
+* **Tag Management**
+  A scalar `tag_base`, initialized to `100`, is incremented by `4` every timestep, cycling back if it approaches `MPI_TAG_UB`. Unique offsets (`tag_base+{0,1,2,3}`) identify each direction, preventing message collisions across iterations.
+
+* **Synchronization**
+  After interior updates, a single `MPI_Waitall(cnt, reqs, stats)` call ensures all halo data has arrived before accessing ghost cells.
+
+* **Absent Neighbours**
+  Ranks at physical boundaries or non‐periodic edges use `MPI_PROC_NULL` in send/recv calls, allowing BC logic to proceed uniformly without extra checks.
+
+### Custom MPI Data Types
+
+* **Column Type (`TYPE_COL`)**
+
+  1. Use `MPI_Get_address` on the first interior element as `base_address`.
+  2. For each local row `i`, compute `displacement[i] = address(&g[IDX(1+i,1)]) - base_address`.
+  3. Define `block_lengths[i]=1` and `types[i]=MPI_DOUBLE`.
+  4. Call `MPI_Type_create_struct(local_nx, block_lengths, displacements, types, &TYPE_COL)` and commit.
+
+* **Row Type (`TYPE_ROW`)**
+
+  1. Rows are contiguous: define a single‐block struct of length `local_ny` at displacement `0`.
+  2. Create and commit with `MPI_Type_create_struct(1, &local_ny, &zero_disp, &MPI_DOUBLE, &TYPE_ROW)`.
+
+* **Cleanup**
+  After finishing the time loop, both types are freed via `MPI_Type_free`.
+
+### Boundary and Initial Conditions
+
+* **Boundary Flags**
+  Command‐line options `-d` (Dirichlet), `-n` (Neumann), and `-p` (Periodic) populate an `enum BCType`.
+
+* **Neighbour Rank Computation**
+  For periodic BCs, indices wrap with modulo arithmetic; otherwise, out‐of‐range neighbours map to `MPI_PROC_NULL`.
+
+* **Applying BCs**
+  After halo arrival:
+
+  * **Dirichlet**: set ghost cell value to `0.0`.
+  * **Neumann**: copy the adjacent interior cell into the ghost layer, enforcing zero gradient.
+  * **Periodic**: implicitly handled through wrapped neighbour communications.
+
+* **Gaussian Initial Disturbance**
+  Each interior `(i,j)` computes global coordinates `(x,y) = ((i0_glob + i−1)*dx, (j0_glob + j−1)*dy)`.
+  Disturbance formula:
+
+  ```cpp
+  double r2 = (x - x0)*(x - x0) + (y - y0)*(y - y0);
+  g[IDX(i,j)] = old_g[IDX(i,j)] = amplitude * exp(-r2/(2*sigma*sigma));
+  ```
+
+  This smooth Gaussian bump yields zero initial velocity by setting both `g` and `old_g` identically.
+
+### Time‑Stepping Loop
+
+1. **Post non‑blocking halo exchanges** for columns and rows.
+2. **Compute interior updates** (`i=2…nx−1, j=2…ny−1`) using the finite‐difference stencil with precomputed constants `c2dt2`, `1/dx2`, and `1/dy2`.
+3. **MPI\_Waitall** to ensure halo reception.
+4. **Apply BCs** to ghost cells based on `BCType`.
+5. **Boundary‑adjacent updates** for `i=1, i=nx, j=1, j=ny`.
+6. **Advance timestep**: swap buffers (`old_g`, `g`, `ng`), update `t += dt`, increment `iter`.
+7. **Output**: if `t >= next_out`, write local grid to `out/step_%04d_rank_%05d.dat`, increment `out_id`, and set `next_out += dt_out`.
+8. **Rotate tags**: `tag_base += 4`; reset if needed.
+
+This structure maximizes compute/communication overlap, avoids costly data copies via pointer swaps, and supports flexible BCs and initial conditions.
+
+## License and Acknowledgments
+
+This code is released under the Imperial License. Inspired by coursework and MPI tutorials by \[Benedikt Pilgrim].
+
+---
+
+*Last updated: May 9, 2025*
+
