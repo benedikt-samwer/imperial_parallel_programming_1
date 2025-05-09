@@ -190,12 +190,19 @@ def main():
             (w + w % 2) / args.dpi, (h + h % 2) / args.dpi, forward=True
         )
 
-    print(f"[animate_wave] saving {args.outfile} …")
-    ext = Path(args.outfile).suffix.lower()
+    # ensure the visualizations folder exists
+    vis_dir = Path("visualizations")
+    vis_dir.mkdir(parents=True, exist_ok=True)
+
+    # build the full output path inside that folder
+    outpath = vis_dir / Path(args.outfile).name
+
+    print(f"[animate_wave] saving {outpath} …")
+    ext = outpath.suffix.lower()
     if ext == ".gif":
-        ani.save(args.outfile, writer="pillow", dpi=args.dpi)
+        ani.save(outpath, writer="pillow", dpi=args.dpi)
     else:
-        ani.save(args.outfile, writer="ffmpeg", dpi=args.dpi)
+        ani.save(outpath, writer="ffmpeg", dpi=args.dpi)
     print("[animate_wave] done")
 
 

@@ -82,7 +82,7 @@ int main(int argc, char** argv) {
     int pxR = (px < Px - 1)   ? px + 1 : (bc == PERIODIC ? 0     : -1);
     int pyD = (py > 0)        ? py - 1 : (bc == PERIODIC ? Py - 1 : -1);
     int pyU = (py < Py - 1)   ? py + 1 : (bc == PERIODIC ? 0      : -1);
-
+/*
     // 🛠 Debug print to verify neighbor detection
     printf("Rank %2d (px=%d, py=%d):\n"
           "   pxL=%2d  pxR=%2d  pyD=%2d  pyU=%2d  (bc=%s)\n",
@@ -90,7 +90,7 @@ int main(int argc, char** argv) {
           //pxL, pxR, pyD, pyU,
           (bc == DIRICHLET ? "DIRICHLET" :
             bc == NEUMANN   ? "NEUMANN"   : "PERIODIC"));
-
+*/
 
     // convert to ranks or MPI_PROC_NULL
     auto rank_of = [&](int xx, int yy){
@@ -100,7 +100,7 @@ int main(int argc, char** argv) {
     int nbrR = rank_of(pxR, py);
     int nbrD = rank_of(px,  pyD);
     int nbrU = rank_of(px,  pyU);
-
+/*
     MPI_Barrier(MPI_COMM_WORLD);  // ensure orderly output
 
     printf("Rank %2d (px=%d,py=%d): nbrL=%2d, nbrR=%2d, nbrD=%2d, nbrU=%2d\n",
@@ -122,14 +122,14 @@ int main(int argc, char** argv) {
     
     printf("Rank %2d (px=%d,py=%d): L=%2d  R=%2d  D=%2d  U=%2d\n",
            rank, px, py, nbrL, nbrR, nbrD, nbrU);
-    MPI_Barrier(MPI_COMM_WORLD);
+    MPI_Barrier(MPI_COMM_WORLD);*/
     
     // compute each neighbour's block-size
     int nbrL_nx = (pxL>=0) ? height_for_ix(imax_glob, Px, pxL) : 0;
     int nbrR_nx = (pxR>=0) ? height_for_ix(imax_glob, Px, pxR) : 0;
     int nbrD_ny = (pyD>=0) ? width_for_iy (jmax_glob,Py, pyD) : 0;
     int nbrU_ny = (pyU>=0) ? width_for_iy (jmax_glob,Py, pyU) : 0;
-
+/*
     MPI_Barrier(MPI_COMM_WORLD);  // sync for ordered printing
     printf("Rank %2d (px=%d,py=%d):\n"
            "   nbrL=%2d (nx=%3d),  nbrR=%2d (nx=%3d)\n"
@@ -141,7 +141,7 @@ int main(int argc, char** argv) {
            nbrU, nbrU_ny);
     fflush(stdout);
     MPI_Barrier(MPI_COMM_WORLD);
-    
+    */
    
 
 
@@ -198,6 +198,8 @@ int main(int argc, char** argv) {
            next_out = 0.0;
     long   iter = 0;
     int    out_id = 0;
+
+    /*
     MPI_Barrier(MPI_COMM_WORLD);
     printf("Rank %2d: local_nx=%3d  local_ny=%3d  alloc_size=%zu\n"
            "          i0_glob=%3d    j0_glob=%3d    dx=%.5f  dy=%.5f  dt=%.5f\n",
@@ -207,13 +209,13 @@ int main(int argc, char** argv) {
            dx, dy, dt);
     fflush(stdout);
     MPI_Barrier(MPI_COMM_WORLD);
-    
+    */
     // --- before time loop, after computing dx, dy, i0_glob, j0_glob, etc. ---
 
     // choose one center (in global coords) and width:
     double x0 = 2, y0 = 2;
     double sigma = 0.3;      // controls how wide the bump is
-    double amplitude = 5.0;  // peak height
+    double amplitude = 10.0;  // peak height
     // zero out everything first
     std::fill(g.begin(),   g.end(),   0.0);
     std::fill(old_g.begin(), old_g.end(), 0.0);
@@ -235,6 +237,8 @@ int main(int argc, char** argv) {
       }
     }
     fflush(stdout);
+
+    /*
     MPI_Barrier(MPI_COMM_WORLD);
 
 
@@ -256,7 +260,7 @@ int main(int argc, char** argv) {
               <<", local="<<local_nx<<"×"<<local_ny<<"\n";
   
     MPI_Barrier(MPI_COMM_WORLD);
-
+*/
     // --- time‐stepping loop -------------------------------------------------
     MPI_Request reqs[8];
     MPI_Status  stats[8];
@@ -343,9 +347,6 @@ int main(int argc, char** argv) {
 
 
 
-      //MPI_Barrier(MPI_COMM_WORLD);
-      //if (rank==0)
-      //  std::cout<<"got here 2"<<std::endl;
 
       // 5) apply BCs into ghost layers
       if (nbrL==MPI_PROC_NULL)
@@ -398,14 +399,7 @@ int main(int argc, char** argv) {
     }
 
     // --- clean up ------------------------------------------------------------
-    /*
-    MPI_Type_free(&COL_SEND);
-    if(nbrL!=MPI_PROC_NULL) MPI_Type_free(&COL_RECV_L);
-    if(nbrR!=MPI_PROC_NULL) MPI_Type_free(&COL_RECV_R);
-    MPI_Type_free(&ROW_SEND);
-    if(nbrD!=MPI_PROC_NULL) MPI_Type_free(&ROW_RECV_D);
-    if(nbrU!=MPI_PROC_NULL) MPI_Type_free(&ROW_RECV_U);
-    */
+
     MPI_Type_free(&TYPE_COL);
     MPI_Type_free(&TYPE_ROW);    
 

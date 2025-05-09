@@ -1,0 +1,29 @@
+#!/bin/bash
+#PBS -N WaveEq_Benchmark
+#PBS -l select=1:ncpus=64:mem=8gb
+#PBS -l walltime=01:00:00
+#PBS -j oe
+#PBS -o $PBS_O_WORKDIR/timing_output.log
+
+cd $PBS_O_WORKDIR
+module load mpi/openmpi    # or whatever MPI module your RCS uses
+
+# compile
+mpic++ -O3 -std=c++17 wave_equation.cpp -o waveMPI
+
+mkdir -p timing_logs
+
+# problem parameters
+IMAX=300
+JMAX=300
+TMAX=30
+DTOUT=0.04
+
+# loop over process‐counts up to your reserved 64 cores
+for P in 1 2 4 8 16 32 64; do
+  echo "=== $P MPI processes ===" >> timing_logs/wave_timing.log
+  /usr/bin/time -f "Time: %E | CPU: %P | MaxMem: %M KB" \
+    mpirun -np $P ./waveMPI -d $IMAX $JMAX $TMAX $DTOUT \
+    >> timing_logs/wave_timing.log 2>&1
+  echo "" >> timing_logs/wave_timing.log
+done
